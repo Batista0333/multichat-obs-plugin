@@ -6,6 +6,12 @@
 #include <util/platform.h>
 #include <util/util.hpp>
 #include <QAction>
+#include <QRandomGenerator>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QUrl>
+#include <QUrlQuery>
+#include <QDesktopServices>
 #include <QDockWidget>
 #include <QMainWindow>
 #include <QVBoxLayout>
@@ -21,18 +27,143 @@ static const char *DOCK_CHAT = "multichat-chat";
 static const char *DOCK_CONFIG = "multichat-config";
 
 static QCef *cef = nullptr;
+static QWidget *boxChat = nullptr, *boxConfig = nullptr;
 
-// a doca: uma caixa com o navegador do OBS dentro
-static QWidget *makeBrowser(const std::string &url)
+// ---- ponte entre a página de configurar e o OBS ----
+// A página (dentro da doca) pede para colocar o chat na tela ou o contador na cena.
+// Só aceita pedidos do próprio PC (127.0.0.1) e com a senha que o plugin passa só para a doca.
+static QTcpServer *server = nullptr;
+static QString token;
+
+static const char *nameFor(const QString &kind)
+{
+	return kind == "contador" ? "MultiChat: contador" : "MultiChat: chat na tela";
+}
+
+// cria a fonte de navegador na cena aberta (ou só troca o link, se já existe)
+// tamanho e lugar vêm da página (em % da tela da live), assim dá para mudar sem atualizar o plugin
+static double pct(const QUrlQuery &q, const char *k, double def)
+{
+	bool ok = false;
+	double v = q.queryItemValue(k).toDouble(&ok);
+	return ok && v >= 0 && v <= 100 ? v : def;
+}
+
+static QString placeSource(const QString &kind, const QString &url, const QUrlQuery &q)
+{
+	const char *name = nameFor(kind);
+	QByteArray u = url.toUtf8();
+	obs_source_t *src = obs_get_source_by_name(name);
+	if (src) {
+		obs_data_t *st = obs_source_get_settings(src);
+		if (strcmp(obs_data_get_string(st, "url"), u.constData()) != 0) {
+			obs_data_set_string(st, "url", u.constData());
+			obs_source_update(src, st);
+		}
+		obs_data_release(st);
+		obs_source_release(src);
+		return "updated";
+	}
+	obs_data_t *st = obs_data_create();
+	obs_data_set_string(st, "url", u.constData());
+	bool counter = kind == "contador";
+	// tamanho pela resolução da live: chat no canto de baixo à esquerda, contador em cima à esquerda
+	obs_video_info vi = {};
+	obs_get_video_info(&vi);
+	const int W = vi.base_width ? (int)vi.base_width : 1920, H = vi.base_height ? (int)vi.base_height : 1080;
+	const int w = (int)(W * pct(q, "w", counter ? 22 : 30) / 100), h = (int)(H * pct(q, "h", counter ? 13 : 62) / 100);
+	obs_data_set_int(st, "width", w);
+	obs_data_set_int(st, "height", h);
+	obs_data_set_bool(st, "reroute_audio", true); // som do chat não vaza na live
+	src = obs_source_create("browser_source", name, st, nullptr);
+	obs_data_release(st);
+	if (!src)
+		return "error";
+	obs_source_t *cur = obs_frontend_get_current_scene();
+	obs_scene_t *scene = cur ? obs_scene_from_source(cur) : nullptr;
+	if (scene) {
+		obs_sceneitem_t *item = obs_scene_add(scene, src);
+		if (item) {
+			vec2 pos = {(float)(W * pct(q, "x", 1.5) / 100), (float)(H * pct(q, "y", counter ? 3 : 35) / 100)};
+			obs_sceneitem_set_pos(item, &pos);
+			obs_sceneitem_select(item, true);
+		} // já fica selecionada: é só arrastar e ajustar
+	}
+	if (cur)
+		obs_source_release(cur);
+	obs_source_release(src);
+	return scene ? "created" : "error";
+}
+
+static void reply(QTcpSocket *sock, int code, const QByteArray &body)
+{
+	QByteArray head = "HTTP/1.1 " + QByteArray::number(code) + (code == 200 ? " OK" : " Error") + "\r\n";
+	head += "Content-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\n";
+	head += "Content-Length: " + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n";
+	sock->write(head + body);
+	sock->disconnectFromHost();
+}
+
+static void startServer()
+{
+	server = new QTcpServer();
+	if (!server->listen(QHostAddress::LocalHost, 0)) {
+		obs_log(LOG_WARNING, "MultiChat: não deu para abrir a ponte local");
+		return;
+	}
+	quint64 a = QRandomGenerator::system()->generate64(), b = QRandomGenerator::system()->generate64();
+	token = QString::number(a, 16) + QString::number(b, 16);
+	QObject::connect(server, &QTcpServer::newConnection, [] {
+		while (QTcpSocket *sock = server->nextPendingConnection()) {
+			QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+			QObject::connect(sock, &QTcpSocket::readyRead, [sock] {
+				QByteArray line = sock->readLine(8192);
+				QList<QByteArray> p = line.split(' ');
+				if (p.size() < 2 || p[0] != "GET")
+					return reply(sock, 400, "{}");
+				QUrl url(QString::fromUtf8(p[1]));
+				QUrlQuery q(url);
+				if (q.queryItemValue("t") != token)
+					return reply(sock, 403, "{}");
+				QString kind = q.queryItemValue("kind");
+				QString link = q.queryItemValue("url", QUrl::FullyDecoded);
+				// abrir no navegador padrão da pessoa (login da Twitch, links do chat)
+				if (url.path() == "/open") {
+					QUrl target(link);
+					if (target.isValid() && (target.scheme() == "https" || target.scheme() == "http")) {
+						QDesktopServices::openUrl(target);
+						return reply(sock, 200, "{\"result\":\"opened\"}");
+					}
+					return reply(sock, 400, "{}");
+				}
+				if (url.path() == "/place" && (kind == "overlay" || kind == "contador") &&
+				    link.startsWith("http")) {
+					QString r = placeSource(kind, link, q);
+					return reply(sock, 200, "{\"result\":\"" + r.toUtf8() + "\"}");
+				}
+				reply(sock, 404, "{}");
+			});
+		}
+	});
+}
+
+// a doca é criada logo que o OBS carrega o plugin, ainda vazia: assim o OBS
+// devolve ela para o lugar onde a pessoa deixou. O navegador entra depois.
+static QWidget *makeBox()
 {
 	auto *box = new QWidget();
 	auto *lay = new QVBoxLayout(box);
 	lay->setContentsMargins(0, 0, 0, 0);
-	QCefWidget *web = cef->create_widget(box, url, nullptr);
-	web->allowAllPopups(true); // links do chat abrem numa janela
-	lay->addWidget(web);
 	box->setMinimumSize(220, 160);
 	return box;
+}
+
+static QCefWidget *fillBrowser(QWidget *box, const std::string &url)
+{
+	QCefWidget *web = cef->create_widget(box, url, nullptr);
+	web->allowAllPopups(true); // links do chat abrem numa janela
+	box->layout()->addWidget(web);
+	return web;
 }
 
 static QDockWidget *findDock(const char *id)
@@ -41,11 +172,11 @@ static QDockWidget *findDock(const char *id)
 	return main ? main->findChild<QDockWidget *>(id) : nullptr;
 }
 
-static void createDocks()
+static void loadBrowsers()
 {
 	cef = obs_browser_init_panel();
 	if (!cef) {
-		obs_log(LOG_ERROR, "obs-browser não encontrado: as docas do MultiChat não foram criadas");
+		obs_log(LOG_ERROR, "obs-browser não encontrado: o MultiChat não abriu nas docas");
 		return;
 	}
 	cef->init_browser();
@@ -55,8 +186,16 @@ static void createDocks()
 	config_t *cfg = obs_frontend_get_user_config();
 	const char *alt = cfg ? config_get_string(cfg, "MultiChat", "Site") : nullptr;
 	std::string site = alt && *alt ? alt : SITE;
-	obs_frontend_add_dock_by_id(DOCK_CHAT, "MultiChat", makeBrowser(site + "plugin.html"));
-	obs_frontend_add_dock_by_id(DOCK_CONFIG, "MultiChat: configurar", makeBrowser(site + "?plugin=1"));
+	QCefWidget *chatWeb = fillBrowser(boxChat, site + "plugin.html");
+	QCefWidget *configWeb = fillBrowser(boxConfig, site + "?plugin=1");
+	// a página de configurar fica sabendo como falar com o plugin
+	if (server && server->isListening()) {
+		std::string js = "window.MC_PLUGIN={port:" + std::to_string(server->serverPort()) + ",t:\"" + token.toStdString() + "\"};window.dispatchEvent(new Event(\"mc-plugin\"));";
+		configWeb->setStartupScript(js);
+		configWeb->setURL(site + "?plugin=1");
+		chatWeb->setStartupScript(js); // a doca do chat também abre links no navegador padrão
+		chatWeb->setURL(site + "plugin.html");
+	}
 
 	// primeira vez: mostra as duas docas; depois o OBS lembra onde a pessoa deixou
 	if (cfg && !config_get_bool(cfg, "MultiChat", "Shown")) {
@@ -70,6 +209,20 @@ static void createDocks()
 		config_set_bool(cfg, "MultiChat", "Shown", true);
 		config_save_safe(cfg, "tmp", nullptr);
 	}
+}
+
+static void onEvent(enum obs_frontend_event event, void *)
+{
+	if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING)
+		loadBrowsers();
+}
+
+bool obs_module_load(void)
+{
+	boxChat = makeBox();
+	boxConfig = makeBox();
+	obs_frontend_add_dock_by_id(DOCK_CHAT, "MultiChat", boxChat);
+	obs_frontend_add_dock_by_id(DOCK_CONFIG, "MultiChat: configurar", boxConfig);
 
 	// Ferramentas → MultiChat: configurar
 	auto *action = static_cast<QAction *>(obs_frontend_add_tools_menu_qaction("MultiChat: configurar"));
@@ -79,16 +232,8 @@ static void createDocks()
 			d->raise();
 		}
 	});
-}
 
-static void onEvent(enum obs_frontend_event event, void *)
-{
-	if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING)
-		createDocks();
-}
-
-bool obs_module_load(void)
-{
+	startServer();
 	obs_frontend_add_event_callback(onEvent, nullptr);
 	obs_log(LOG_INFO, "MultiChat carregado (versão %s)", PLUGIN_VERSION);
 	return true;
