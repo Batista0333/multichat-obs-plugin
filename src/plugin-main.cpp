@@ -95,6 +95,73 @@ static QString placeSource(const QString &kind, const QString &url, const QUrlQu
 	return scene ? "created" : "error";
 }
 
+
+// liga/desliga o chat na tela e o contador na cena aberta (aba "Na tela" do plugin)
+static obs_sceneitem_t *itemIn(obs_scene_t *scene, const char *name)
+{
+	return scene ? obs_scene_find_source(scene, name) : nullptr;
+}
+
+static QByteArray sceneState()
+{
+	obs_source_t *cur = obs_frontend_get_current_scene();
+	obs_scene_t *scene = cur ? obs_scene_from_source(cur) : nullptr;
+	QByteArray out = "{";
+	const char *kinds[] = {"overlay", "contador"};
+	for (int i = 0; i < 2; i++) {
+		const char *name = nameFor(kinds[i]);
+		obs_source_t *src = obs_get_source_by_name(name);
+		obs_sceneitem_t *item = itemIn(scene, name);
+		bool on = item && obs_sceneitem_visible(item);
+		out += QByteArray(i ? "," : "") + "\"" + kinds[i] + "\":{\"exists\":" + (src ? "true" : "false") +
+		       ",\"on\":" + (on ? "true" : "false");
+		// onde está na tela (em % da tela da live), para o desenho da aba "Na tela"
+		if (item && src) {
+			obs_video_info vi = {};
+			obs_get_video_info(&vi);
+			double W = vi.base_width ? vi.base_width : 1920, H = vi.base_height ? vi.base_height : 1080;
+			vec2 pos, sc;
+			obs_sceneitem_get_pos(item, &pos);
+			obs_sceneitem_get_scale(item, &sc);
+			double w = obs_source_get_width(src) * sc.x, h = obs_source_get_height(src) * sc.y;
+			if (obs_sceneitem_get_bounds_type(item) != OBS_BOUNDS_NONE) {
+				vec2 b;
+				obs_sceneitem_get_bounds(item, &b);
+				w = b.x;
+				h = b.y;
+			}
+			out += ",\"x\":" + QByteArray::number(pos.x / W * 100, 'f', 1) + ",\"y\":" +
+			       QByteArray::number(pos.y / H * 100, 'f', 1) + ",\"w\":" + QByteArray::number(w / W * 100, 'f', 1) +
+			       ",\"h\":" + QByteArray::number(h / H * 100, 'f', 1);
+		}
+		out += "}";
+		if (src)
+			obs_source_release(src);
+	}
+	if (cur)
+		obs_source_release(cur);
+	return out + "}";
+}
+
+static QString showSource(const QString &kind, bool on)
+{
+	const char *name = nameFor(kind);
+	obs_source_t *src = obs_get_source_by_name(name);
+	if (!src)
+		return "missing";
+	obs_source_t *cur = obs_frontend_get_current_scene();
+	obs_scene_t *scene = cur ? obs_scene_from_source(cur) : nullptr;
+	obs_sceneitem_t *item = itemIn(scene, name);
+	if (!item && on && scene)
+		item = obs_scene_add(scene, src); // está em outra cena: traz para a cena aberta
+	if (item)
+		obs_sceneitem_set_visible(item, on);
+	if (cur)
+		obs_source_release(cur);
+	obs_source_release(src);
+	return item ? "ok" : "error";
+}
+
 static void reply(QTcpSocket *sock, int code, const QByteArray &body)
 {
 	QByteArray head = "HTTP/1.1 " + QByteArray::number(code) + (code == 200 ? " OK" : " Error") + "\r\n";
@@ -139,6 +206,12 @@ static void startServer()
 				if (url.path() == "/place" && (kind == "overlay" || kind == "contador") &&
 				    link.startsWith("http")) {
 					QString r = placeSource(kind, link, q);
+					return reply(sock, 200, "{\"result\":\"" + r.toUtf8() + "\"}");
+				}
+				if (url.path() == "/state")
+					return reply(sock, 200, sceneState());
+				if (url.path() == "/show" && (kind == "overlay" || kind == "contador")) {
+					QString r = showSource(kind, q.queryItemValue("on") == "1");
 					return reply(sock, 200, "{\"result\":\"" + r.toUtf8() + "\"}");
 				}
 				reply(sock, 404, "{}");
@@ -190,7 +263,9 @@ static void loadBrowsers()
 	QCefWidget *configWeb = fillBrowser(boxConfig, site + "?plugin=1");
 	// a página de configurar fica sabendo como falar com o plugin
 	if (server && server->isListening()) {
-		std::string js = "window.MC_PLUGIN={port:" + std::to_string(server->serverPort()) + ",t:\"" + token.toStdString() + "\"};window.dispatchEvent(new Event(\"mc-plugin\"));";
+		// [MultiChat] Teste=true: modo de teste (quem desenvolve pode usar o canal de outra pessoa)
+		bool teste = cfg && config_get_bool(cfg, "MultiChat", "Teste");
+		std::string js = "window.MC_PLUGIN={port:" + std::to_string(server->serverPort()) + ",t:\"" + token.toStdString() + "\"" + (teste ? ",teste:true" : "") + "};window.dispatchEvent(new Event(\"mc-plugin\"));";
 		configWeb->setStartupScript(js);
 		configWeb->setURL(site + "?plugin=1");
 		chatWeb->setStartupScript(js); // a doca do chat também abre links no navegador padrão
