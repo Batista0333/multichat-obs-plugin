@@ -15,6 +15,8 @@
 !CMakePresets.json
 !LICENSE
 !README.md
+!README.en.md
+!README.es.md
 !/installer
 
 # Exclude lock files

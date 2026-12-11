@@ -1,5 +1,7 @@
 # MultiChat para OBS
 
+**Português** · [English](README.en.md) · [Español](README.es.md)
+
 Junta o chat da **Twitch, Kick, TikTok e YouTube** em um lugar só, dentro do OBS Studio. Grátis.
 
 Site: https://multichat-ponte.onrender.com
