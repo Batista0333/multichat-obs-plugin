@@ -16,6 +16,7 @@
 #include <QMainWindow>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <memory>
 #include "browser-panel.hpp"
 #include "plugin-support.h"
 
@@ -271,6 +272,26 @@ static void loadBrowsers()
 		chatWeb->setStartupScript(js); // a doca do chat também abre links no navegador padrão
 		chatWeb->setURL(site + "plugin.html");
 	}
+
+	// doca fechada e aberta de novo: o navegador do OBS às vezes volta todo branco. Recarrega a página
+	// (só quando a doca foi fechada mesmo; trocar de aba entre docas não conta)
+	auto reviver = [](const char *id, QCefWidget *web) {
+		QDockWidget *d = findDock(id);
+		if (!d)
+			return;
+		auto closed = std::make_shared<bool>(false);
+		QObject::connect(d, &QDockWidget::visibilityChanged, d, [d, web, closed](bool visible) {
+			if (!visible) {
+				if (d->isHidden())
+					*closed = true;
+			} else if (*closed) {
+				*closed = false;
+				web->reloadPage();
+			}
+		});
+	};
+	reviver(DOCK_CHAT, chatWeb);
+	reviver(DOCK_CONFIG, configWeb);
 
 	// primeira vez: mostra as duas docas; depois o OBS lembra onde a pessoa deixou
 	if (cfg && !config_get_bool(cfg, "MultiChat", "Shown")) {
