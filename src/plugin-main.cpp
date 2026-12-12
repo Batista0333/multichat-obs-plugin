@@ -17,6 +17,7 @@
 #include <QVBoxLayout>
 #include <QWidget>
 #include <memory>
+#include <QTimer>
 #include "browser-panel.hpp"
 #include "plugin-support.h"
 
@@ -286,13 +287,19 @@ static void loadBrowsers()
 		if (!d)
 			return;
 		auto web = std::make_shared<QCefWidget *>(first);
-		QObject::connect(d, &QDockWidget::visibilityChanged, d, [d, box, web, url, js](bool visible) {
+		auto gen = std::make_shared<int>(0);
+		QObject::connect(d, &QDockWidget::visibilityChanged, d, [d, box, web, gen, url, js](bool visible) {
+			++*gen;
 			if (!visible) {
-				if (d->isHidden() && *web) {
+				// espera: ao arrastar/encaixar a doca o Qt esconde ela por um instante
+				int g = *gen;
+				QTimer::singleShot(1500, d, [d, web, gen, g] {
+					if (*gen != g || !d->isHidden() || !*web)
+						return;
 					(*web)->closeBrowser();
 					(*web)->deleteLater();
 					*web = nullptr;
-				}
+				});
 			} else if (!*web) {
 				*web = fillBrowser(box, url);
 				if (!js.empty()) {
