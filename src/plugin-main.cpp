@@ -273,25 +273,37 @@ static void loadBrowsers()
 		chatWeb->setURL(site + "plugin.html");
 	}
 
-	// doca fechada e aberta de novo: o navegador do OBS às vezes volta todo branco. Recarrega a página
-	// (só quando a doca foi fechada mesmo; trocar de aba entre docas não conta)
-	auto reviver = [](const char *id, QCefWidget *web) {
+	// doca fechada e aberta de novo: o navegador do OBS volta branco ou preto (não redesenha).
+	// Igual às docas de navegador do próprio OBS: fecha o navegador quando a doca fecha e cria outro ao abrir
+	// (trocar de aba entre docas não conta)
+	std::string js = server && server->isListening()
+				 ? "window.MC_PLUGIN={port:" + std::to_string(server->serverPort()) + ",t:\"" + token.toStdString() + "\"" +
+					   (cfg && config_get_bool(cfg, "MultiChat", "Teste") ? ",teste:true" : "") +
+					   "};window.dispatchEvent(new Event(\"mc-plugin\"));"
+				 : "";
+	auto reviver = [js](const char *id, QWidget *box, QCefWidget *first, const std::string &url) {
 		QDockWidget *d = findDock(id);
 		if (!d)
 			return;
-		auto closed = std::make_shared<bool>(false);
-		QObject::connect(d, &QDockWidget::visibilityChanged, d, [d, web, closed](bool visible) {
+		auto web = std::make_shared<QCefWidget *>(first);
+		QObject::connect(d, &QDockWidget::visibilityChanged, d, [d, box, web, url, js](bool visible) {
 			if (!visible) {
-				if (d->isHidden())
-					*closed = true;
-			} else if (*closed) {
-				*closed = false;
-				web->reloadPage();
+				if (d->isHidden() && *web) {
+					(*web)->closeBrowser();
+					(*web)->deleteLater();
+					*web = nullptr;
+				}
+			} else if (!*web) {
+				*web = fillBrowser(box, url);
+				if (!js.empty()) {
+					(*web)->setStartupScript(js);
+					(*web)->setURL(url);
+				}
 			}
 		});
 	};
-	reviver(DOCK_CHAT, chatWeb);
-	reviver(DOCK_CONFIG, configWeb);
+	reviver(DOCK_CHAT, boxChat, chatWeb, site + "plugin.html");
+	reviver(DOCK_CONFIG, boxConfig, configWeb, site + "?plugin=1");
 
 	// primeira vez: mostra as duas docas; depois o OBS lembra onde a pessoa deixou
 	if (cfg && !config_get_bool(cfg, "MultiChat", "Shown")) {
