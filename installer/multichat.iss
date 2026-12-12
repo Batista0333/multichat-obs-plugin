@@ -1,6 +1,6 @@
 ; Instalador do MultiChat para OBS (Windows)
 ; Gera: MultiChat-Instalador.exe — coloca o plugin na pasta de plugins do OBS
-#define AppVersion "1.0.0"
+#define AppVersion "1.0.1"
 
 [Setup]
 AppId={{6C1F4E2A-8B7D-4C55-9E3A-4D2B6F1A7C90}

@@ -266,7 +266,7 @@ static void loadBrowsers()
 	if (server && server->isListening()) {
 		// [MultiChat] Teste=true: modo de teste (quem desenvolve pode usar o canal de outra pessoa)
 		bool teste = cfg && config_get_bool(cfg, "MultiChat", "Teste");
-		std::string js = "window.MC_PLUGIN={port:" + std::to_string(server->serverPort()) + ",t:\"" + token.toStdString() + "\"" + (teste ? ",teste:true" : "") + "};window.dispatchEvent(new Event(\"mc-plugin\"));";
+		std::string js = "window.MC_PLUGIN={port:" + std::to_string(server->serverPort()) + ",t:\"" + token.toStdString() + "\",v:\"" + PLUGIN_VERSION + "\"" + (teste ? ",teste:true" : "") + "};window.dispatchEvent(new Event(\"mc-plugin\"));";
 		configWeb->setStartupScript(js);
 		configWeb->setURL(site + "?plugin=1");
 		chatWeb->setStartupScript(js); // a doca do chat também abre links no navegador padrão
@@ -277,7 +277,7 @@ static void loadBrowsers()
 	// Igual às docas de navegador do próprio OBS: fecha o navegador quando a doca fecha e cria outro ao abrir
 	// (trocar de aba entre docas não conta)
 	std::string js = server && server->isListening()
-				 ? "window.MC_PLUGIN={port:" + std::to_string(server->serverPort()) + ",t:\"" + token.toStdString() + "\"" +
+				 ? "window.MC_PLUGIN={port:" + std::to_string(server->serverPort()) + ",t:\"" + token.toStdString() + "\",v:\"" + PLUGIN_VERSION + "\"" +
 					   (cfg && config_get_bool(cfg, "MultiChat", "Teste") ? ",teste:true" : "") +
 					   "};window.dispatchEvent(new Event(\"mc-plugin\"));"
 				 : "";
