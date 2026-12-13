@@ -18,6 +18,8 @@
 #include <QWidget>
 #include <memory>
 #include <QTimer>
+#include <QGuiApplication>
+#include <QScreen>
 #include <QDir>
 #include <QFile>
 #include <atomic>
@@ -288,6 +290,20 @@ static QCefWidget *fillBrowser(QWidget *box, const std::string &url)
 	return web;
 }
 
+static void bringFront(QDockWidget *d)
+{
+	d->setVisible(true);
+	d->show();
+	d->raise();
+	if (d->isFloating()) {
+		if (!QGuiApplication::screenAt(d->geometry().center()) && d->parentWidget()) {
+			QWidget *w = d->parentWidget()->window();
+			d->move(w->geometry().center() - QPoint(d->width() / 2, d->height() / 2));
+		}
+		d->activateWindow();
+	}
+}
+
 static QDockWidget *findDock(const char *id)
 {
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
@@ -335,27 +351,34 @@ static void loadBrowsers()
 			return;
 		auto web = std::make_shared<QCefWidget *>(first);
 		auto gen = std::make_shared<int>(0);
-		QObject::connect(d, &QDockWidget::visibilityChanged, d, [d, box, web, gen, url, js](bool visible) {
+		// igual às docas de navegador do próprio OBS: fechou, desliga o navegador (não fica preto);
+		// ao reabrir, o próprio componente cria um navegador novo com o mesmo endereço
+		QObject::connect(d, &QDockWidget::visibilityChanged, d, [d, web, gen](bool visible) {
 			++*gen;
-			if (!visible) {
+			if (visible || !*web)
+				return;
+			int g = *gen;
+			QTimer::singleShot(1500, d, [d, web, gen, g] {
 				// espera: ao arrastar/encaixar a doca o Qt esconde ela por um instante
-				int g = *gen;
-				QTimer::singleShot(1500, d, [d, web, gen, g] {
-					if (*gen != g || d->toggleViewAction()->isChecked() || !*web)
-						return;
-					(*web)->closeBrowser();
-					(*web)->deleteLater();
-					*web = nullptr;
-				});
-			} else if (!*web) {
-				*web = fillBrowser(box, url);
-				if (!js.empty()) {
-					(*web)->setStartupScript(js);
-					(*web)->setURL(url);
-				}
-			}
+				if (*gen != g || d->toggleViewAction()->isChecked())
+					return;
+				obs_log(LOG_INFO, "MultiChat: doca fechada, navegador desligado");
+				(*web)->closeBrowser();
+			});
 		});
 	};
+	// reabrir pelo menu Painéis: traz a doca para a frente (aba escondida atrás de outra, ou solta fora da tela)
+	auto toFront = [](const char *id) {
+		QDockWidget *d = findDock(id);
+		if (!d)
+			return;
+		QObject::connect(d->toggleViewAction(), &QAction::toggled, d, [d](bool on) {
+			if (on)
+				QTimer::singleShot(0, d, [d] { bringFront(d); });
+		});
+	};
+	toFront(DOCK_CHAT);
+	toFront(DOCK_CONFIG);
 	reviver(DOCK_CHAT, boxChat, chatWeb, site + "plugin.html");
 	reviver(DOCK_CONFIG, boxConfig, configWeb, site + "?plugin=1");
 
@@ -386,13 +409,17 @@ bool obs_module_load(void)
 	obs_frontend_add_dock_by_id(DOCK_CHAT, "MultiChat", boxChat);
 	obs_frontend_add_dock_by_id(DOCK_CONFIG, "MultiChat: configurar", boxConfig);
 
+	// Ferramentas → MultiChat: chat (abre a doca do chat de novo se a pessoa fechou)
+	auto *chatAction = static_cast<QAction *>(obs_frontend_add_tools_menu_qaction("MultiChat: chat"));
+	QObject::connect(chatAction, &QAction::triggered, [] {
+		if (QDockWidget *d = findDock(DOCK_CHAT))
+			bringFront(d); // sempre mostra, mesmo se a marca do menu Painéis estiver trocada
+	});
 	// Ferramentas → MultiChat: configurar
 	auto *action = static_cast<QAction *>(obs_frontend_add_tools_menu_qaction("MultiChat: configurar"));
 	QObject::connect(action, &QAction::triggered, [] {
-		if (QDockWidget *d = findDock(DOCK_CONFIG)) {
-			d->setVisible(true);
-			d->raise();
-		}
+		if (QDockWidget *d = findDock(DOCK_CONFIG))
+			bringFront(d);
 	});
 
 	startServer();
