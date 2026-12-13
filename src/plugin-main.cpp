@@ -18,6 +18,16 @@
 #include <QWidget>
 #include <memory>
 #include <QTimer>
+#include <QDir>
+#include <QFile>
+#include <atomic>
+#include <thread>
+#include <windows.h>
+#include <shellapi.h>
+#include <urlmon.h>
+#include <wininet.h>
+#pragma comment(lib, "urlmon.lib")
+#pragma comment(lib, "wininet.lib")
 #include "browser-panel.hpp"
 #include "plugin-support.h"
 
@@ -173,6 +183,37 @@ static void reply(QTcpSocket *sock, int code, const QByteArray &body)
 	sock->disconnectFromHost();
 }
 
+// atualização automática: baixa o instalador novo em segundo plano e roda escondido quando o OBS fecha
+static std::atomic<int> updCode{0}; // 0 idle, 1 downloading, 2 ready, 3 error
+static QString updFile;
+static std::thread updThread;
+static const char *updNames[] = {"idle", "downloading", "ready", "error"};
+
+static void startUpdate(const QString &link)
+{
+	int c = updCode;
+	if (c == 1 || c == 2)
+		return;
+	updCode = 1;
+	updFile = QDir::temp().filePath("MultiChat-Atualizacao.exe");
+	std::wstring url = link.toStdWString(), file = QDir::toNativeSeparators(updFile).toStdWString();
+	if (updThread.joinable())
+		updThread.join();
+	updThread = std::thread([url, file] {
+		// download do próprio Windows (segue o redirecionamento do GitHub)
+		DeleteUrlCacheEntryW(url.c_str());
+		HRESULT hr = URLDownloadToFileW(nullptr, url.c_str(), file.c_str(), 0, nullptr);
+		bool ok = SUCCEEDED(hr);
+		if (ok) {
+			QFile f(QString::fromStdWString(file));
+			ok = f.open(QIODevice::ReadOnly) && f.size() > 100000 && f.read(2) == "MZ";
+		}
+		updCode = ok ? 2 : 3;
+		obs_log(ok ? LOG_INFO : LOG_WARNING, ok ? "MultiChat: atualização baixada, instala quando o OBS fechar"
+							: "MultiChat: não deu para baixar a atualização (0x%08lx)", (unsigned long)hr);
+	});
+}
+
 static void startServer()
 {
 	server = new QTcpServer();
@@ -204,6 +245,12 @@ static void startServer()
 						return reply(sock, 200, "{\"result\":\"opened\"}");
 					}
 					return reply(sock, 400, "{}");
+				}
+				// atualizar: só aceita o instalador do GitHub do plugin; sem url só responde o estado
+				if (url.path() == "/update") {
+					if (link.startsWith("https://github.com/Batista0333/multichat-obs-plugin/"))
+						startUpdate(link);
+					return reply(sock, 200, QByteArray("{\"result\":\"") + updNames[updCode.load()] + "\"}");
 				}
 				if (url.path() == "/place" && (kind == "overlay" || kind == "contador") &&
 				    link.startsWith("http")) {
@@ -267,7 +314,7 @@ static void loadBrowsers()
 	if (server && server->isListening()) {
 		// [MultiChat] Teste=true: modo de teste (quem desenvolve pode usar o canal de outra pessoa)
 		bool teste = cfg && config_get_bool(cfg, "MultiChat", "Teste");
-		std::string js = "window.MC_PLUGIN={port:" + std::to_string(server->serverPort()) + ",t:\"" + token.toStdString() + "\",v:\"" + PLUGIN_VERSION + "\"" + (teste ? ",teste:true" : "") + "};window.dispatchEvent(new Event(\"mc-plugin\"));";
+		std::string js = "window.MC_PLUGIN={port:" + std::to_string(server->serverPort()) + ",t:\"" + token.toStdString() + "\",v:\"" + PLUGIN_VERSION + "\",up:1" + (teste ? ",teste:true" : "") + "};window.dispatchEvent(new Event(\"mc-plugin\"));";
 		configWeb->setStartupScript(js);
 		configWeb->setURL(site + "?plugin=1");
 		chatWeb->setStartupScript(js); // a doca do chat também abre links no navegador padrão
@@ -278,7 +325,7 @@ static void loadBrowsers()
 	// Igual às docas de navegador do próprio OBS: fecha o navegador quando a doca fecha e cria outro ao abrir
 	// (trocar de aba entre docas não conta)
 	std::string js = server && server->isListening()
-				 ? "window.MC_PLUGIN={port:" + std::to_string(server->serverPort()) + ",t:\"" + token.toStdString() + "\",v:\"" + PLUGIN_VERSION + "\"" +
+				 ? "window.MC_PLUGIN={port:" + std::to_string(server->serverPort()) + ",t:\"" + token.toStdString() + "\",v:\"" + PLUGIN_VERSION + "\",up:1" +
 					   (cfg && config_get_bool(cfg, "MultiChat", "Teste") ? ",teste:true" : "") +
 					   "};window.dispatchEvent(new Event(\"mc-plugin\"));"
 				 : "";
@@ -294,7 +341,7 @@ static void loadBrowsers()
 				// espera: ao arrastar/encaixar a doca o Qt esconde ela por um instante
 				int g = *gen;
 				QTimer::singleShot(1500, d, [d, web, gen, g] {
-					if (*gen != g || !d->isHidden() || !*web)
+					if (*gen != g || d->toggleViewAction()->isChecked() || !*web)
 						return;
 					(*web)->closeBrowser();
 					(*web)->deleteLater();
@@ -357,6 +404,14 @@ bool obs_module_load(void)
 void obs_module_unload(void)
 {
 	obs_frontend_remove_event_callback(onEvent, nullptr);
+	if (updThread.joinable())
+		updThread.join(); // fechou no meio do download: espera terminar antes de sair
+	if (updCode == 2) {
+		// o instalador espera o OBS terminar de fechar e troca o plugin sem mostrar janelas
+		std::wstring file = updFile.toStdWString();
+		ShellExecuteW(nullptr, L"open", file.c_str(), L"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART", nullptr,
+			      SW_HIDE);
+	}
 }
 
 const char *obs_module_description(void)
