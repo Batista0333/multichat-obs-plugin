@@ -14,8 +14,15 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=admin
 OutputDir=..\build_x64\installer
 OutputBaseFilename=MultiChat-Instalador
-Compression=lzma2
-SolidCompression=yes
+; sem compressão: o plugin é pequeno (64 KB) e arquivo compactado parece "embaralhado" para alguns antivírus
+Compression=none
+; dados do programa no próprio instalador (antivírus desconfiam de arquivo sem nome e sem empresa)
+VersionInfoVersion={#AppVersion}
+VersionInfoProductVersion={#AppVersion}
+VersionInfoCompany=Lume Labs
+VersionInfoDescription=Instalador do MultiChat para OBS
+VersionInfoProductName=MultiChat para OBS
+VersionInfoCopyright=(C) 2026 Lume Labs
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -46,10 +53,18 @@ es.FinishedLabel=MultiChat fue instalado.%n%nAbre OBS: los paneles de MultiChat 
 [Code]
 function ObsRunning(): Boolean;
 var
-  Code: Integer;
+  Wmi, Services, Found: Variant;
 begin
-  // tasklist devolve 0 no find quando acha o obs64.exe
-  Result := Exec(ExpandConstant('{cmd}'), '/C tasklist /FI "IMAGENAME eq obs64.exe" | find /I "obs64.exe" >NUL', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+  // pergunta ao próprio Windows (WMI) se o obs64.exe está aberto, sem abrir nenhum prompt escondido
+  Result := False;
+  try
+    Wmi := CreateOleObject('WbemScripting.SWbemLocator');
+    Services := Wmi.ConnectServer('.', 'root\CIMV2');
+    Found := Services.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name = ''obs64.exe''');
+    Result := Found.Count > 0;
+  except
+    Result := False;
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

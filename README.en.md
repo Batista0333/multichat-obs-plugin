@@ -18,6 +18,7 @@ Requires Windows 10 or 11 (64-bit) and OBS 31 or newer.
 ### Seeing "Windows protected your PC"?
 
 This is normal for new programs that don't have a paid digital signature yet. The installer has no viruses and all the code is open, right here.
+See the result from dozens of antivirus engines on [VirusTotal](https://www.virustotal.com/gui/file/1264bc3d94af2017fd3b19207d97bd45c8bdd6ebb71936e5f13893f5b2bfdae4).
 Click **More info** and then **Run anyway**.
 
 ## How to use
@@ -28,6 +29,10 @@ Click **More info** and then **Run anyway**.
 - **Twitch account (optional):** connect it to see who followed, channel point redemptions, polls and predictions in the chat.
 
 Closed the settings dock? Bring it back from **Tools → MultiChat: configurar**.
+
+## What's new
+
+See what changed in each version in [CHANGELOG.md](CHANGELOG.md). The plugin tells you by itself when a new version comes out.
 
 ## Privacy
 
