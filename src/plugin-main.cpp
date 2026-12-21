@@ -176,6 +176,47 @@ static QString showSource(const QString &kind, bool on)
 	return item ? "ok" : "error";
 }
 
+// põe a mesma fonte (não uma cópia: continua conectada) em todas as cenas, no mesmo lugar e tamanho.
+// Molde: a cena aberta; se ela não tiver, a primeira cena que tiver. Cenas que já têm ficam como estão.
+static QString allScenes(const QString &kind)
+{
+	const char *name = nameFor(kind);
+	obs_source_t *src = obs_get_source_by_name(name);
+	if (!src)
+		return "missing";
+	obs_frontend_source_list scenes = {};
+	obs_frontend_get_scenes(&scenes);
+	obs_source_t *cur = obs_frontend_get_current_scene();
+	obs_sceneitem_t *model = itemIn(cur ? obs_scene_from_source(cur) : nullptr, name);
+	for (size_t i = 0; !model && i < scenes.sources.num; i++)
+		model = itemIn(obs_scene_from_source(scenes.sources.array[i]), name);
+	obs_transform_info info = {};
+	obs_sceneitem_crop crop = {};
+	if (model) {
+		obs_sceneitem_get_info2(model, &info);
+		obs_sceneitem_get_crop(model, &crop);
+	}
+	int added = 0;
+	for (size_t i = 0; i < scenes.sources.num; i++) {
+		obs_scene_t *scene = obs_scene_from_source(scenes.sources.array[i]);
+		if (!scene || itemIn(scene, name))
+			continue;
+		obs_sceneitem_t *item = obs_scene_add(scene, src);
+		if (!item)
+			continue;
+		if (model) {
+			obs_sceneitem_set_info2(item, &info);
+			obs_sceneitem_set_crop(item, &crop);
+		}
+		added++;
+	}
+	if (cur)
+		obs_source_release(cur);
+	obs_frontend_source_list_free(&scenes);
+	obs_source_release(src);
+	return QString("ok:%1").arg(added);
+}
+
 static void reply(QTcpSocket *sock, int code, const QByteArray &body)
 {
 	QByteArray head = "HTTP/1.1 " + QByteArray::number(code) + (code == 200 ? " OK" : " Error") + "\r\n";
@@ -263,6 +304,10 @@ static void startServer()
 					return reply(sock, 200, sceneState());
 				if (url.path() == "/show" && (kind == "overlay" || kind == "contador")) {
 					QString r = showSource(kind, q.queryItemValue("on") == "1");
+					return reply(sock, 200, "{\"result\":\"" + r.toUtf8() + "\"}");
+				}
+				if (url.path() == "/allscenes" && (kind == "overlay" || kind == "contador")) {
+					QString r = allScenes(kind);
 					return reply(sock, 200, "{\"result\":\"" + r.toUtf8() + "\"}");
 				}
 				reply(sock, 404, "{}");

@@ -18,7 +18,7 @@ Requires Windows 10 or 11 (64-bit) and OBS 31 or newer.
 ### Seeing "Windows protected your PC"?
 
 This is normal for new programs that don't have a paid digital signature yet. The installer has no viruses and all the code is open, right here.
-See the result from dozens of antivirus engines on [VirusTotal](https://www.virustotal.com/gui/file/1264bc3d94af2017fd3b19207d97bd45c8bdd6ebb71936e5f13893f5b2bfdae4).
+See the result from dozens of antivirus engines on [VirusTotal](https://www.virustotal.com/gui/file/94a7e6d99a56de095ebc4e6f23f0e8a562679dde469df7604528bb7640c545b9).
 Click **More info** and then **Run anyway**.
 
 ## How to use

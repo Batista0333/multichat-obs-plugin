@@ -4,6 +4,25 @@ Cada versão nova do MultiChat para OBS. Para atualizar, use o botão **Atualiza
 
 ---
 
+## 1.0.5 · 21/12/2026
+
+**Português**
+- Novo: **Pôr em todas as cenas**, na aba "Na tela". Coloca o chat (ou o contador) em todas as cenas, no mesmo lugar e tamanho. É o mesmo chat, então ele não reconecta quando você troca de cena.
+- O aviso de atualização agora mostra o que mudou em cada versão.
+- No site (chega sozinho): com a conta da Twitch conectada, o aviso "não está ao vivo" some em segundos quando a live começa; e o novo **Som dos alertas** (opcional, no Visual).
+
+**English**
+- New: **Add to all scenes**, in the "On screen" tab. Puts the chat (or the counter) in every scene, in the same spot and size. It is the same chat, so it does not reconnect when you switch scenes.
+- The update notice now shows what changed in each version.
+- On the site (arrives on its own): with your Twitch account connected, the "not live" notice goes away within seconds when the stream starts; and the new **Alert sounds** (optional, in Look).
+
+**Español**
+- Nuevo: **Poner en todas las escenas**, en la pestaña "En pantalla". Pone el chat (o el contador) en todas las escenas, en el mismo lugar y tamaño. Es el mismo chat, así que no se reconecta al cambiar de escena.
+- El aviso de actualización ahora muestra qué cambió en cada versión.
+- En el sitio (llega solo): con tu cuenta de Twitch conectada, el aviso "no está en directo" desaparece en segundos cuando empieza el directo; y el nuevo **Sonido de las alertas** (opcional, en Visual).
+
+---
+
 ## 1.0.4 · 13/12/2026
 
 **Português**

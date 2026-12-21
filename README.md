@@ -18,7 +18,7 @@ Precisa de Windows 10 ou 11 (64 bits) e OBS 31 ou mais novo.
 ### Apareceu "O Windows protegeu o computador"?
 
 É normal com programas novos que ainda não têm assinatura digital paga. O instalador não tem vírus e o código está todo aqui, aberto.
-Veja o resultado de dezenas de antivírus no [VirusTotal](https://www.virustotal.com/gui/file/1264bc3d94af2017fd3b19207d97bd45c8bdd6ebb71936e5f13893f5b2bfdae4).
+Veja o resultado de dezenas de antivírus no [VirusTotal](https://www.virustotal.com/gui/file/94a7e6d99a56de095ebc4e6f23f0e8a562679dde469df7604528bb7640c545b9).
 Clique em **Mais informações** e depois em **Executar assim mesmo**.
 
 ## Como usar
