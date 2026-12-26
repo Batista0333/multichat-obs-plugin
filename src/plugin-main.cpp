@@ -3,6 +3,9 @@
 // Nada sai do PC: logins e escolhas ficam guardados no navegador do próprio OBS.
 #include <obs-module.h>
 #include <obs-frontend-api.h>
+#include <graphics/graphics.h>
+#include <graphics/vec4.h>
+#include <algorithm>
 #include <util/platform.h>
 #include <util/util.hpp>
 #include <QAction>
@@ -16,6 +19,14 @@
 #include <QMainWindow>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QApplication>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QMessageBox>
+#include <QSizeGrip>
+#include <QPushButton>
+#include <QWindow>
+#include <QMouseEvent>
 #include <memory>
 #include <QTimer>
 #include <QGuiApplication>
@@ -257,6 +268,13 @@ static void startUpdate(const QString &link)
 	});
 }
 
+// janela "um monitor" (mais abaixo): a página de configurar liga, trava e muda a transparência
+static void setFloat(bool on);
+static void floatLock(bool on);
+static void floatAlpha(double a);
+static QByteArray floatState();
+static void floatLink(const QString &link);
+
 static void startServer()
 {
 	server = new QTcpServer();
@@ -300,6 +318,17 @@ static void startServer()
 					QString r = placeSource(kind, link, q);
 					return reply(sock, 200, "{\"result\":\"" + r.toUtf8() + "\"}");
 				}
+				if (url.path() == "/float") {
+					if (q.hasQueryItem("link"))
+						floatLink(q.queryItemValue("link", QUrl::FullyDecoded));
+					if (q.hasQueryItem("on"))
+						setFloat(q.queryItemValue("on") == "1");
+					if (q.hasQueryItem("lock"))
+						floatLock(q.queryItemValue("lock") == "1");
+					if (q.hasQueryItem("alpha"))
+						floatAlpha(q.queryItemValue("alpha").toDouble());
+					return reply(sock, 200, floatState());
+				}
 				if (url.path() == "/state")
 					return reply(sock, 200, sceneState());
 				if (url.path() == "/show" && (kind == "overlay" || kind == "contador")) {
@@ -314,6 +343,512 @@ static void startServer()
 			});
 		}
 	});
+}
+
+// ---- "Um monitor": chat numa janela por cima do jogo ----
+// POR QUE ASSIM: é uma janela comum do Windows, sempre por cima. Ela NÃO entra no processo do jogo
+// (como o overlay do Discord/Steam faz), então anti-cheat não tem o que acusar e antivírus não estranha.
+// O chat é desenhado pelo mesmo navegador da fonte "Chat na tela" (fundo transparente de verdade),
+// e a janela mostra só as mensagens: onde não tem nada, o clique passa direto para o jogo.
+// O atalho usa o sistema de atalhos do próprio OBS (nada de "ler o teclado" por conta própria).
+// Ela some das capturas (até de "Captura de tela inteira"), então não vai para a live.
+// Limite: jogo em "Tela cheia" exclusiva fica por cima de tudo; precisa usar "Janela sem bordas".
+#ifndef WDA_EXCLUDEFROMCAPTURE
+#define WDA_EXCLUDEFROMCAPTURE 0x00000011
+#endif
+static std::string siteUrl, pluginJs;
+static QAction *floatAction = nullptr, *lockAction = nullptr;
+static obs_hotkey_id hkFloat = OBS_INVALID_HOTKEY_ID, hkLock = OBS_INVALID_HOTKEY_ID;
+static void toggleLock();
+
+struct Floaty {
+	HWND hwnd = nullptr;
+	obs_source_t *src = nullptr;
+	gs_texrender_t *tr = nullptr;
+	gs_stagesurf_t *st = nullptr;
+	int stw = 0, sth = 0;
+	HDC dc = nullptr;
+	HBITMAP bmp = nullptr;
+	uint8_t *bits = nullptr;
+	int bw = 0, bh = 0;
+	bool locked = false, visible = false;
+	double alpha = 0.95;
+	QTimer *timer = nullptr;
+};
+static Floaty fl;
+static const int BAR = 30, EDGE = 7, LOCKW = 130;
+
+static int flW()
+{
+	RECT r;
+	GetWindowRect(fl.hwnd, &r);
+	return r.right - r.left;
+}
+static int flH()
+{
+	RECT r;
+	GetWindowRect(fl.hwnd, &r);
+	return r.bottom - r.top;
+}
+static std::string flUrl()
+{
+	config_t *cfg = obs_frontend_get_user_config();
+	const char *link = cfg ? config_get_string(cfg, "MultiChat", "FloatLink") : nullptr;
+	std::string u = link && *link ? link : siteUrl + "plugin.html";
+	u += (u.find('?') == std::string::npos ? "?" : "&");
+	return u + "plugin=1&flutuante=1";
+}
+// tamanho do navegador = área abaixo da barra
+static void flSizeSource()
+{
+	if (!fl.src)
+		return;
+	obs_data_t *s = obs_data_create();
+	obs_data_set_int(s, "width", (std::max)(100, flW()));
+	obs_data_set_int(s, "height", (std::max)(100, flH() - BAR));
+	obs_source_update(fl.src, s);
+	obs_data_release(s);
+}
+static void flMakeSource()
+{
+	if (fl.src)
+		return;
+	obs_data_t *s = obs_data_create();
+	obs_data_set_string(s, "url", flUrl().c_str());
+	obs_data_set_int(s, "width", (std::max)(100, flW()));
+	obs_data_set_int(s, "height", (std::max)(100, flH() - BAR));
+	obs_data_set_string(s, "css", "body { background-color: rgba(0,0,0,0); margin: 0; }");
+	obs_data_set_bool(s, "reroute_audio", true); // som de alerta não toca duas vezes
+	obs_data_set_bool(s, "shutdown", false);
+	fl.src = obs_source_create_private("browser_source", "MultiChat: chat por cima do jogo", s);
+	obs_data_release(s);
+	if (fl.src) {
+		obs_source_inc_showing(fl.src);
+		obs_source_inc_active(fl.src);
+	}
+}
+static void flDropSource()
+{
+	if (!fl.src)
+		return;
+	obs_source_dec_active(fl.src);
+	obs_source_dec_showing(fl.src);
+	obs_source_release(fl.src);
+	fl.src = nullptr;
+}
+
+// desenha um quadro: copia a imagem do navegador (com transparência) para a janela
+static void flFrame()
+{
+	if (!fl.visible || !fl.hwnd)
+		return;
+	int w = flW(), h = flH(), cw = w, ch = (std::max)(1, h - BAR);
+	if (w != fl.bw || h != fl.bh) {
+		if (fl.bmp)
+			DeleteObject(fl.bmp);
+		BITMAPINFO bi = {};
+		bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+		bi.bmiHeader.biWidth = w;
+		bi.bmiHeader.biHeight = -h;
+		bi.bmiHeader.biPlanes = 1;
+		bi.bmiHeader.biBitCount = 32;
+		void *p = nullptr;
+		fl.bmp = CreateDIBSection(nullptr, &bi, DIB_RGB_COLORS, &p, nullptr, 0);
+		fl.bits = (uint8_t *)p;
+		fl.bw = w;
+		fl.bh = h;
+		SelectObject(fl.dc, fl.bmp);
+	}
+	if (!fl.bits)
+		return;
+	memset(fl.bits, 0, (size_t)w * h * 4);
+	if (fl.src) {
+		obs_enter_graphics();
+		if (!fl.tr)
+			fl.tr = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+		gs_texrender_reset(fl.tr);
+		uint32_t sw = obs_source_get_width(fl.src), sh = obs_source_get_height(fl.src);
+		if (sw && sh && gs_texrender_begin(fl.tr, cw, ch)) {
+			struct vec4 clr;
+			vec4_zero(&clr);
+			gs_clear(GS_CLEAR_COLOR, &clr, 0.0f, 0);
+			gs_ortho(0.0f, (float)sw, 0.0f, (float)sh, -100.0f, 100.0f);
+			gs_blend_state_push();
+			gs_blend_function_separate(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+			obs_source_video_render(fl.src);
+			gs_blend_state_pop();
+			gs_texrender_end(fl.tr);
+			if (fl.stw != cw || fl.sth != ch) {
+				if (fl.st)
+					gs_stagesurface_destroy(fl.st);
+				fl.st = gs_stagesurface_create(cw, ch, GS_BGRA);
+				fl.stw = cw;
+				fl.sth = ch;
+			}
+			gs_stage_texture(fl.st, gs_texrender_get_texture(fl.tr));
+			uint8_t *data;
+			uint32_t ls;
+			if (gs_stagesurface_map(fl.st, &data, &ls)) {
+				for (int y = 0; y < ch && y + BAR < h; y++)
+					memcpy(fl.bits + (size_t)(y + BAR) * w * 4, data + (size_t)y * ls, (size_t)cw * 4);
+				gs_stagesurface_unmap(fl.st);
+			}
+		}
+		obs_leave_graphics();
+	}
+	if (fl.locked) {
+		// travada: cantinhos discretos mostram onde o chat fica (mesmo sem mensagens); os cliques continuam passando
+		auto dot = [](int x, int y) {
+			if (x < 0 || y < 0 || x >= fl.bw || y >= fl.bh)
+				return;
+			uint8_t *px = fl.bits + ((size_t)y * fl.bw + x) * 4;
+			if (px[3] < 110)
+				px[0] = px[1] = px[2] = px[3] = 110; // branco a 43%, já multiplicado
+		};
+		const int L = 16, top = BAR;
+		for (int i = 0; i < L; i++)
+			for (int k = 0; k < 2; k++) {
+				dot(i, top + k), dot(k, top + i);                   // em cima, à esquerda
+				dot(w - 1 - i, top + k), dot(w - 1 - k, top + i);   // em cima, à direita
+				dot(i, h - 1 - k), dot(k, h - 1 - i);               // embaixo, à esquerda
+				dot(w - 1 - i, h - 1 - k), dot(w - 1 - k, h - 1 - i); // embaixo, à direita
+			}
+	}
+	if (!fl.locked) {
+		// destravada: fundo bem leve para ver o tamanho da janela e conseguir pegar nela
+		for (int i = BAR * w; i < w * h; i++) {
+			uint8_t *px = fl.bits + (size_t)i * 4;
+			if (px[3] < 60)
+				px[3] = 60;
+		}
+		// barra roxa com o botão "Travar para jogar"
+		RECT bar = {0, 0, w, BAR}, btn = {w - LOCKW, 5, w - 6, BAR - 5};
+		HBRUSH b1 = CreateSolidBrush(RGB(139, 108, 255)), b2 = CreateSolidBrush(RGB(255, 255, 255));
+		FillRect(fl.dc, &bar, b1);
+		FillRect(fl.dc, &btn, b2);
+		DeleteObject(b1);
+		DeleteObject(b2);
+		HFONT f = CreateFontW(-12, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+		HGDIOBJ old = SelectObject(fl.dc, f);
+		SetBkMode(fl.dc, TRANSPARENT);
+		SetTextColor(fl.dc, RGB(255, 255, 255));
+		RECT tx = {10, 0, w - LOCKW - 6, BAR};
+		DrawTextW(fl.dc, L"Arraste aqui para mover", -1, &tx, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+		SetTextColor(fl.dc, RGB(42, 26, 102));
+		DrawTextW(fl.dc, L"Travar para jogar", -1, &btn, DT_VCENTER | DT_CENTER | DT_SINGLELINE);
+		SelectObject(fl.dc, old);
+		DeleteObject(f);
+		// canto de mudar o tamanho
+		for (int y = h - 14; y < h; y++)
+			for (int x = w - 14; x < w; x++)
+				if (x - (w - 14) + y - (h - 14) >= 14) {
+					uint8_t *px = fl.bits + ((size_t)y * w + x) * 4;
+					px[0] = 255, px[1] = 108, px[2] = 139, px[3] = 255;
+				}
+		for (int i = 0; i < BAR * w; i++)
+			fl.bits[(size_t)i * 4 + 3] = 255; // GDI apaga a transparência: a barra é toda opaca
+	}
+	POINT zero = {0, 0};
+	SIZE sz = {w, h};
+	BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)(fl.alpha * 255), AC_SRC_ALPHA};
+	UpdateLayeredWindow(fl.hwnd, nullptr, nullptr, &sz, fl.dc, &zero, 0, &bf, ULW_ALPHA);
+}
+
+static void flMouse(UINT msg, WPARAM wp, LPARAM lp)
+{
+	if (!fl.src)
+		return;
+	struct obs_mouse_event e = {};
+	POINT p = {(short)LOWORD(lp), (short)HIWORD(lp)};
+	if (msg == WM_MOUSEWHEEL)
+		ScreenToClient(fl.hwnd, &p);
+	e.x = p.x;
+	e.y = p.y - BAR;
+	if (e.y < 0)
+		return;
+	if (msg == WM_MOUSEWHEEL)
+		obs_source_send_mouse_wheel(fl.src, &e, 0, GET_WHEEL_DELTA_WPARAM(wp));
+	else if (msg == WM_MOUSEMOVE)
+		obs_source_send_mouse_move(fl.src, &e, false);
+	else
+		obs_source_send_mouse_click(fl.src, &e, MOUSE_LEFT, msg == WM_LBUTTONUP, 1);
+}
+
+static LRESULT CALLBACK flProc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+	switch (msg) {
+	case WM_NCHITTEST: {
+		if (fl.locked)
+			return HTTRANSPARENT;
+		POINT p = {(short)LOWORD(lp), (short)HIWORD(lp)};
+		ScreenToClient(h, &p);
+		int w = flW(), hh = flH();
+		bool l = p.x < EDGE, r = p.x >= w - EDGE, t = p.y < 3, b = p.y >= hh - EDGE;
+		if (b && r || (p.x >= w - 14 && p.y >= hh - 14))
+			return HTBOTTOMRIGHT;
+		if (b && l)
+			return HTBOTTOMLEFT;
+		if (t && l)
+			return HTTOPLEFT;
+		if (t && r)
+			return HTTOPRIGHT;
+		if (l)
+			return HTLEFT;
+		if (r)
+			return HTRIGHT;
+		if (b)
+			return HTBOTTOM;
+		if (t)
+			return HTTOP;
+		if (p.y < BAR)
+			return p.x >= w - LOCKW ? HTCLIENT : HTCAPTION;
+		return HTCLIENT;
+	}
+	case WM_LBUTTONUP: {
+		int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
+		if (y < BAR) {
+			if (x >= flW() - LOCKW)
+				toggleLock();
+			return 0;
+		}
+		flMouse(msg, wp, lp);
+		return 0;
+	}
+	case WM_LBUTTONDOWN:
+	case WM_MOUSEMOVE:
+	case WM_MOUSEWHEEL:
+		flMouse(msg, wp, lp);
+		return 0;
+	case WM_GETMINMAXINFO:
+		((MINMAXINFO *)lp)->ptMinTrackSize = {240, 160};
+		return 0;
+	case WM_EXITSIZEMOVE:
+		flSizeSource();
+		return 0;
+	case WM_CLOSE:
+		return 0;
+	}
+	return DefWindowProcW(h, msg, wp, lp);
+}
+
+static void flApplyStyle()
+{
+	LONG ex = GetWindowLongW(fl.hwnd, GWL_EXSTYLE) | WS_EX_LAYERED;
+	// travada: o mouse passa direto pela janela, para não atrapalhar o jogo
+	ex = fl.locked ? (ex | WS_EX_TRANSPARENT) : (ex & ~WS_EX_TRANSPARENT);
+	SetWindowLongW(fl.hwnd, GWL_EXSTYLE, ex);
+	if (lockAction)
+		lockAction->setChecked(fl.locked);
+}
+
+static void flCreate()
+{
+	if (fl.hwnd)
+		return;
+	WNDCLASSW wc = {};
+	wc.lpfnWndProc = flProc;
+	wc.hInstance = GetModuleHandleW(nullptr);
+	wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+	wc.lpszClassName = L"MultiChatFlutuante";
+	RegisterClassW(&wc);
+	config_t *cfg = obs_frontend_get_user_config();
+	int x = 100, y = 100, w = 360, h = 560;
+	if (cfg && config_has_user_value(cfg, "MultiChat", "FloatW")) {
+		x = (int)config_get_int(cfg, "MultiChat", "FloatX");
+		y = (int)config_get_int(cfg, "MultiChat", "FloatY");
+		w = (std::max)(240, (int)config_get_int(cfg, "MultiChat", "FloatW"));
+		h = (std::max)(160, (int)config_get_int(cfg, "MultiChat", "FloatH"));
+		if (!QGuiApplication::screenAt(QPoint(x + w / 2, y + h / 2)))
+			x = 100, y = 100; // monitor que não existe mais: traz de volta
+	}
+	fl.hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName,
+				  L"MultiChat: chat por cima do jogo", WS_POPUP, x, y, w, h, nullptr, nullptr, wc.hInstance, nullptr);
+	// some das capturas do OBS e de outros programas (Windows 10 2004 ou mais novo)
+	if (!SetWindowDisplayAffinity(fl.hwnd, WDA_EXCLUDEFROMCAPTURE))
+		obs_log(LOG_WARNING, "MultiChat: este Windows não deixa esconder a janela das capturas");
+	fl.dc = CreateCompatibleDC(nullptr);
+	fl.locked = cfg && config_get_bool(cfg, "MultiChat", "FloatLocked");
+	fl.alpha = cfg && config_has_user_value(cfg, "MultiChat", "FloatAlpha") ? config_get_double(cfg, "MultiChat", "FloatAlpha") : 0.95;
+	flApplyStyle();
+	fl.timer = new QTimer();
+	QObject::connect(fl.timer, &QTimer::timeout, [] { flFrame(); });
+}
+
+static void saveFloat()
+{
+	config_t *cfg = obs_frontend_get_user_config();
+	if (!cfg || !fl.hwnd)
+		return;
+	RECT r;
+	GetWindowRect(fl.hwnd, &r);
+	config_set_int(cfg, "MultiChat", "FloatX", r.left);
+	config_set_int(cfg, "MultiChat", "FloatY", r.top);
+	config_set_int(cfg, "MultiChat", "FloatW", r.right - r.left);
+	config_set_int(cfg, "MultiChat", "FloatH", r.bottom - r.top);
+	config_set_bool(cfg, "MultiChat", "FloatLocked", fl.locked);
+	config_set_bool(cfg, "MultiChat", "FloatOn", fl.visible);
+	config_save_safe(cfg, "tmp", nullptr);
+}
+
+static void setFloat(bool on)
+{
+	config_t *cfg = obs_frontend_get_user_config();
+	if (on && cfg && !config_get_bool(cfg, "MultiChat", "FloatInfo")) {
+		config_set_bool(cfg, "MultiChat", "FloatInfo", true);
+		QMessageBox::information(
+			static_cast<QWidget *>(obs_frontend_get_main_window()), "MultiChat: um monitor",
+			"O chat vai aparecer por cima de tudo, para você ler enquanto joga.\n\n"
+			"Por que é assim:\n"
+			"• A janela NÃO entra no jogo (o overlay do Discord e o da Steam entram). Por isso não tem risco de ban por anti-cheat.\n"
+			"• Ela não aparece na live, mesmo se você capturar a tela inteira (precisa do Windows 10 atualizado ou do Windows 11).\n"
+			"• Para ela ficar por cima do jogo, deixe o jogo em \"Janela sem bordas\" (Borderless / Fullscreen windowed). "
+			"Em \"Tela cheia\" exclusiva nenhuma janela consegue ficar por cima.\n\n"
+			"Como usar:\n"
+			"1. Arraste pela barra roxa e mude o tamanho pelo canto de baixo.\n"
+			"2. Clique em \"Travar para jogar\". Travada, os cliques passam direto para o jogo.\n"
+			"3. Para destravar: aba \"Um monitor\" do MultiChat, Ferramentas > \"MultiChat: travar o chat por cima\" "
+			"ou um atalho em Configurações > Atalhos (procure \"MultiChat\").");
+	}
+	flCreate();
+	if (on && !fl.visible) {
+		fl.visible = true;
+		flMakeSource();
+		ShowWindow(fl.hwnd, SW_SHOWNOACTIVATE);
+		fl.timer->start(66); // ~15 quadros por segundo: leve e suficiente para ler o chat
+		flFrame();
+	} else if (!on && fl.visible) {
+		fl.visible = false;
+		fl.timer->stop();
+		ShowWindow(fl.hwnd, SW_HIDE);
+		flDropSource(); // fechada não gasta nada
+	}
+	saveFloat();
+	if (floatAction)
+		floatAction->setChecked(on);
+}
+
+static void lockTip();
+static void toggleLock()
+{
+	if (!fl.visible)
+		setFloat(true);
+	fl.locked = !fl.locked;
+	flApplyStyle();
+	flFrame();
+	saveFloat();
+	if (fl.locked)
+		lockTip();
+}
+
+// primeira vez que trava: explica como destravar (senão a pessoa fica sem saber)
+static void lockTip()
+{
+	config_t *cfg = obs_frontend_get_user_config();
+	if (!cfg || config_get_bool(cfg, "MultiChat", "LockInfo"))
+		return;
+	config_set_bool(cfg, "MultiChat", "LockInfo", true);
+	config_save_safe(cfg, "tmp", nullptr);
+	QMessageBox::information(static_cast<QWidget *>(obs_frontend_get_main_window()), "MultiChat: chat travado",
+				 "Pronto! O chat está travado: os cliques passam direto para o jogo, então você não aperta nele sem querer.\n\n"
+				 "Para mover ou mudar o tamanho de novo, destrave na aba \"Um monitor\" do MultiChat ou em:\n"
+				 "Ferramentas > \"MultiChat: travar o chat por cima\"\n\n"
+				 "Dica: em Configurações > Atalhos (procure \"MultiChat\") você escolhe uma tecla para travar e destravar sem sair do jogo.");
+}
+
+static void floatLock(bool on)
+{
+	if (on != fl.locked)
+		toggleLock();
+}
+static void floatAlpha(double a)
+{
+	if (a < 0.3 || a > 1)
+		return;
+	if (config_t *cfg = obs_frontend_get_user_config()) {
+		config_set_double(cfg, "MultiChat", "FloatAlpha", a);
+		config_save_safe(cfg, "tmp", nullptr);
+	}
+	fl.alpha = a;
+	flFrame();
+}
+// a página de configurar manda o link do chat (com os canais); o navegador da janela não enxerga o da doca
+static void floatLink(const QString &link)
+{
+	QUrl u(link);
+	if (!u.isValid() || (u.scheme() != "https" && u.scheme() != "http"))
+		return;
+	config_t *cfg = obs_frontend_get_user_config();
+	if (!cfg)
+		return;
+	const char *old = config_get_string(cfg, "MultiChat", "FloatLink");
+	std::string l = link.toStdString();
+	if (old && l == old)
+		return;
+	config_set_string(cfg, "MultiChat", "FloatLink", l.c_str());
+	config_save_safe(cfg, "tmp", nullptr);
+	if (fl.src) {
+		obs_data_t *s = obs_data_create();
+		obs_data_set_string(s, "url", flUrl().c_str());
+		obs_source_update(fl.src, s);
+		obs_data_release(s);
+	}
+}
+static QByteArray floatState()
+{
+	return QByteArray("{\"on\":") + (fl.visible ? "true" : "false") + ",\"lock\":" + (fl.locked ? "true" : "false") +
+	       ",\"alpha\":" + QByteArray::number(fl.alpha, 'f', 2) + "}";
+}
+static void floatShutdown()
+{
+	if (!fl.hwnd)
+		return;
+	bool on = fl.visible;
+	saveFloat();
+	if (fl.timer)
+		fl.timer->stop();
+	flDropSource();
+	obs_enter_graphics();
+	if (fl.st)
+		gs_stagesurface_destroy(fl.st);
+	if (fl.tr)
+		gs_texrender_destroy(fl.tr);
+	obs_leave_graphics();
+	fl.st = nullptr;
+	fl.tr = nullptr;
+	DestroyWindow(fl.hwnd);
+	fl.hwnd = nullptr;
+	if (config_t *cfg = obs_frontend_get_user_config()) {
+		config_set_bool(cfg, "MultiChat", "FloatOn", on); // lembra se estava aberta
+		config_save_safe(cfg, "tmp", nullptr);
+	}
+}
+
+// atalhos vêm de outra linha do OBS: manda para a tela fazer
+static void hkFloatCb(void *, obs_hotkey_id, obs_hotkey_t *, bool pressed)
+{
+	if (pressed)
+		QMetaObject::invokeMethod(qApp, [] { setFloat(!fl.visible); }, Qt::QueuedConnection);
+}
+static void hkLockCb(void *, obs_hotkey_id, obs_hotkey_t *, bool pressed)
+{
+	if (pressed)
+		QMetaObject::invokeMethod(qApp, [] { toggleLock(); }, Qt::QueuedConnection);
+}
+static void onSave(obs_data_t *data, bool saving, void *)
+{
+	if (saving) {
+		obs_data_array_t *a = obs_hotkey_save(hkFloat), *b = obs_hotkey_save(hkLock);
+		obs_data_set_array(data, "multichat-hk-float", a);
+		obs_data_set_array(data, "multichat-hk-lock", b);
+		obs_data_array_release(a);
+		obs_data_array_release(b);
+	} else {
+		obs_data_array_t *a = obs_data_get_array(data, "multichat-hk-float"), *b = obs_data_get_array(data, "multichat-hk-lock");
+		obs_hotkey_load(hkFloat, a);
+		obs_hotkey_load(hkLock, b);
+		obs_data_array_release(a);
+		obs_data_array_release(b);
+	}
 }
 
 // a doca é criada logo que o OBS carrega o plugin, ainda vazia: assim o OBS
@@ -369,6 +904,7 @@ static void loadBrowsers()
 	config_t *cfg = obs_frontend_get_user_config();
 	const char *alt = cfg ? config_get_string(cfg, "MultiChat", "Site") : nullptr;
 	std::string site = alt && *alt ? alt : SITE;
+	siteUrl = site;
 	QCefWidget *chatWeb = fillBrowser(boxChat, site + "plugin.html");
 	QCefWidget *configWeb = fillBrowser(boxConfig, site + "?plugin=1");
 	// a página de configurar fica sabendo como falar com o plugin
@@ -390,6 +926,9 @@ static void loadBrowsers()
 					   (cfg && config_get_bool(cfg, "MultiChat", "Teste") ? ",teste:true" : "") +
 					   "};window.dispatchEvent(new Event(\"mc-plugin\"));"
 				 : "";
+	pluginJs = js;
+	if (cfg && config_get_bool(cfg, "MultiChat", "FloatOn"))
+		setFloat(true); // estava aberta quando o OBS fechou
 	auto reviver = [js](const char *id, QWidget *box, QCefWidget *first, const std::string &url) {
 		QDockWidget *d = findDock(id);
 		if (!d)
@@ -445,6 +984,8 @@ static void onEvent(enum obs_frontend_event event, void *)
 {
 	if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING)
 		loadBrowsers();
+	if (event == OBS_FRONTEND_EVENT_EXIT)
+		floatShutdown(); // fecha antes do OBS desligar o navegador
 }
 
 bool obs_module_load(void)
@@ -467,6 +1008,17 @@ bool obs_module_load(void)
 			bringFront(d);
 	});
 
+	// Ferramentas → MultiChat: chat por cima do jogo (para quem tem um monitor só)
+	floatAction = static_cast<QAction *>(obs_frontend_add_tools_menu_qaction("MultiChat: chat por cima do jogo (um monitor)"));
+	floatAction->setCheckable(true);
+	QObject::connect(floatAction, &QAction::triggered, [](bool on) { setFloat(on); });
+	lockAction = static_cast<QAction *>(obs_frontend_add_tools_menu_qaction("MultiChat: travar o chat por cima"));
+	lockAction->setCheckable(true);
+	QObject::connect(lockAction, &QAction::triggered, [] { toggleLock(); });
+	hkFloat = obs_hotkey_register_frontend("multichat.flutuante", "MultiChat: mostrar/esconder o chat por cima do jogo", hkFloatCb, nullptr);
+	hkLock = obs_hotkey_register_frontend("multichat.travar", "MultiChat: travar/destravar o chat por cima do jogo", hkLockCb, nullptr);
+	obs_frontend_add_save_callback(onSave, nullptr);
+
 	startServer();
 	obs_frontend_add_event_callback(onEvent, nullptr);
 	obs_log(LOG_INFO, "MultiChat carregado (versão %s)", PLUGIN_VERSION);
@@ -476,6 +1028,9 @@ bool obs_module_load(void)
 void obs_module_unload(void)
 {
 	obs_frontend_remove_event_callback(onEvent, nullptr);
+	obs_frontend_remove_save_callback(onSave, nullptr);
+	obs_hotkey_unregister(hkFloat);
+	obs_hotkey_unregister(hkLock);
 	if (updThread.joinable())
 		updThread.join(); // fechou no meio do download: espera terminar antes de sair
 	if (updCode == 2) {

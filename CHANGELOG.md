@@ -4,6 +4,28 @@ Cada versão nova do MultiChat para OBS. Para atualizar, use o botão **Atualiza
 
 ---
 
+## 1.0.6 · 26/12/2026
+
+**Português**
+- Novo: **Um monitor**, uma aba nova no MultiChat. Mostra o chat por cima do jogo, para quem tem um monitor só. Só as mensagens aparecem (fundo transparente). Trave para jogar e os cliques passam direto para o jogo.
+- Por que é seguro: a janela não entra no jogo (como o overlay do Discord faz), então não tem risco de ban por anti-cheat. Ela não aparece na live, mesmo capturando a tela inteira (Windows 10 atualizado ou Windows 11). O jogo precisa estar em "Janela sem bordas".
+- Atalhos para mostrar e travar em Configurações → Atalhos (procure "MultiChat").
+- No site (chega sozinho): idiomas sempre à vista no topo do painel e o painel abre sempre em Canais.
+
+**English**
+- New: **One monitor**, a new tab in MultiChat. Shows the chat over your game, for single-monitor setups. Only the messages show (transparent background). Lock it while playing and clicks go straight to the game.
+- Why it is safe: the window does not hook into the game (like the Discord overlay does), so there is no anti-cheat ban risk. It does not show on stream, even with full display capture (updated Windows 10 or Windows 11). The game must run in "Borderless window".
+- Hotkeys to show and lock in Settings → Hotkeys (search "MultiChat").
+- On the site (arrives on its own): languages always visible at the top of the panel, and the panel always opens on Channels.
+
+**Español**
+- Nuevo: **Un monitor**, una pestaña nueva en MultiChat. Muestra el chat sobre el juego, para quien tiene un solo monitor. Solo aparecen los mensajes (fondo transparente). Bloquéalo para jugar y los clics pasan directo al juego.
+- Por qué es seguro: la ventana no entra en el juego (como hace el overlay de Discord), así que no hay riesgo de ban por anti-cheat. No aparece en el directo, aunque captures la pantalla completa (Windows 10 actualizado o Windows 11). El juego debe estar en "Ventana sin bordes".
+- Atajos para mostrar y bloquear en Configuración → Atajos (busca "MultiChat").
+- En el sitio (llega solo): idiomas siempre visibles arriba del panel y el panel abre siempre en Canales.
+
+---
+
 ## 1.0.5 · 21/12/2026
 
 **Português**
