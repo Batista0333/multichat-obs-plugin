@@ -357,6 +357,18 @@ static void startServer()
 #define WDA_EXCLUDEFROMCAPTURE 0x00000011
 #endif
 static std::string siteUrl, pluginJs;
+// textos no idioma do OBS: português, espanhol; o resto em inglês
+static const char *T3(const char *pt, const char *en, const char *es)
+{
+	const char *l = obs_get_locale();
+	if (l && !strncmp(l, "pt", 2))
+		return pt;
+	if (l && !strncmp(l, "es", 2))
+		return es;
+	return en;
+}
+#define TX_MENU_FLOAT T3("MultiChat: chat por cima do jogo (um monitor)", "MultiChat: chat over the game (one monitor)", "MultiChat: chat sobre el juego (un monitor)")
+#define TX_MENU_LOCK T3("MultiChat: travar o chat por cima", "MultiChat: lock the chat overlay", "MultiChat: bloquear el chat superpuesto")
 static QAction *floatAction = nullptr, *lockAction = nullptr;
 static obs_hotkey_id hkFloat = OBS_INVALID_HOTKEY_ID, hkLock = OBS_INVALID_HOTKEY_ID;
 static void toggleLock();
@@ -533,9 +545,9 @@ static void flFrame()
 		SetBkMode(fl.dc, TRANSPARENT);
 		SetTextColor(fl.dc, RGB(255, 255, 255));
 		RECT tx = {10, 0, w - LOCKW - 6, BAR};
-		DrawTextW(fl.dc, L"Arraste aqui para mover", -1, &tx, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+		DrawTextW(fl.dc, QString::fromUtf8(T3("Arraste aqui para mover", "Drag here to move", "Arrastra aquí para mover")).toStdWString().c_str(), -1, &tx, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 		SetTextColor(fl.dc, RGB(42, 26, 102));
-		DrawTextW(fl.dc, L"Travar para jogar", -1, &btn, DT_VCENTER | DT_CENTER | DT_SINGLELINE);
+		DrawTextW(fl.dc, QString::fromUtf8(T3("Travar para jogar", "Lock while playing", "Bloquear para jugar")).toStdWString().c_str(), -1, &btn, DT_VCENTER | DT_CENTER | DT_SINGLELINE);
 		SelectObject(fl.dc, old);
 		DeleteObject(f);
 		// canto de mudar o tamanho
@@ -695,19 +707,44 @@ static void setFloat(bool on)
 	config_t *cfg = obs_frontend_get_user_config();
 	if (on && cfg && !config_get_bool(cfg, "MultiChat", "FloatInfo")) {
 		config_set_bool(cfg, "MultiChat", "FloatInfo", true);
+		QString menu = QString::fromUtf8(TX_MENU_LOCK);
 		QMessageBox::information(
-			static_cast<QWidget *>(obs_frontend_get_main_window()), "MultiChat: um monitor",
-			"O chat vai aparecer por cima de tudo, para você ler enquanto joga.\n\n"
-			"Por que é assim:\n"
-			"• A janela NÃO entra no jogo (o overlay do Discord e o da Steam entram). Por isso não tem risco de ban por anti-cheat.\n"
-			"• Ela não aparece na live, mesmo se você capturar a tela inteira (precisa do Windows 10 atualizado ou do Windows 11).\n"
-			"• Para ela ficar por cima do jogo, deixe o jogo em \"Janela sem bordas\" (Borderless / Fullscreen windowed). "
-			"Em \"Tela cheia\" exclusiva nenhuma janela consegue ficar por cima.\n\n"
-			"Como usar:\n"
-			"1. Arraste pela barra roxa e mude o tamanho pelo canto de baixo.\n"
-			"2. Clique em \"Travar para jogar\". Travada, os cliques passam direto para o jogo.\n"
-			"3. Para destravar: aba \"Um monitor\" do MultiChat, Ferramentas > \"MultiChat: travar o chat por cima\" "
-			"ou um atalho em Configurações > Atalhos (procure \"MultiChat\").");
+			static_cast<QWidget *>(obs_frontend_get_main_window()), T3("MultiChat: um monitor", "MultiChat: one monitor", "MultiChat: un monitor"),
+			QString::fromUtf8(T3(
+				"O chat vai aparecer por cima de tudo, para você ler enquanto joga.\n\n"
+				"Por que é assim:\n"
+				"• A janela NÃO entra no jogo (o overlay do Discord e o da Steam entram). Por isso não tem risco de ban por anti-cheat.\n"
+				"• Ela não aparece na live, mesmo se você capturar a tela inteira (precisa do Windows 10 atualizado ou do Windows 11).\n"
+				"• Para ela ficar por cima do jogo, deixe o jogo em \"Janela sem bordas\" (Borderless / Fullscreen windowed). "
+				"Em \"Tela cheia\" exclusiva nenhuma janela consegue ficar por cima.\n\n"
+				"Como usar:\n"
+				"1. Arraste pela barra roxa e mude o tamanho pelo canto de baixo.\n"
+				"2. Clique em \"Travar para jogar\". Travada, os cliques passam direto para o jogo.\n"
+				"3. Para destravar: aba \"Um monitor\" do MultiChat, Ferramentas > \"%1\" "
+				"ou um atalho em Configurações > Atalhos (procure \"MultiChat\").",
+				"The chat will show on top of everything, so you can read it while you play.\n\n"
+				"Why it works this way:\n"
+				"• The window does NOT hook into the game (the Discord and Steam overlays do). So there is no anti-cheat ban risk.\n"
+				"• It does not show on stream, even if you capture your whole screen (needs an updated Windows 10 or Windows 11).\n"
+				"• To stay on top of the game, run the game in \"Borderless window\" (Fullscreen windowed). "
+				"In exclusive \"Fullscreen\" no window can stay on top.\n\n"
+				"How to use it:\n"
+				"1. Drag it by the purple bar and resize it from the bottom corner.\n"
+				"2. Click \"Lock while playing\". Locked, clicks go straight to the game.\n"
+				"3. To unlock: the \"One monitor\" tab in MultiChat, Tools > \"%1\" "
+				"or a hotkey in Settings > Hotkeys (search \"MultiChat\").",
+				"El chat va a aparecer encima de todo, para que lo leas mientras juegas.\n\n"
+				"Por qué es así:\n"
+				"• La ventana NO entra en el juego (el overlay de Discord y el de Steam sí). Por eso no hay riesgo de ban por anti-cheat.\n"
+				"• No aparece en el directo, aunque captures toda la pantalla (necesita Windows 10 actualizado o Windows 11).\n"
+				"• Para que quede encima del juego, pon el juego en \"Ventana sin bordes\" (Borderless / Fullscreen windowed). "
+				"En \"Pantalla completa\" exclusiva ninguna ventana puede quedar encima.\n\n"
+				"Cómo usarlo:\n"
+				"1. Arrástralo por la barra morada y cambia el tamaño desde la esquina de abajo.\n"
+				"2. Haz clic en \"Bloquear para jugar\". Bloqueado, los clics pasan directo al juego.\n"
+				"3. Para desbloquear: pestaña \"Un monitor\" de MultiChat, Herramientas > \"%1\" "
+				"o un atajo en Ajustes > Atajos (busca \"MultiChat\")."))
+				.arg(menu));
 	}
 	flCreate();
 	if (on && !fl.visible) {
@@ -748,11 +785,22 @@ static void lockTip()
 		return;
 	config_set_bool(cfg, "MultiChat", "LockInfo", true);
 	config_save_safe(cfg, "tmp", nullptr);
-	QMessageBox::information(static_cast<QWidget *>(obs_frontend_get_main_window()), "MultiChat: chat travado",
-				 "Pronto! O chat está travado: os cliques passam direto para o jogo, então você não aperta nele sem querer.\n\n"
-				 "Para mover ou mudar o tamanho de novo, destrave na aba \"Um monitor\" do MultiChat ou em:\n"
-				 "Ferramentas > \"MultiChat: travar o chat por cima\"\n\n"
-				 "Dica: em Configurações > Atalhos (procure \"MultiChat\") você escolhe uma tecla para travar e destravar sem sair do jogo.");
+	QMessageBox::information(static_cast<QWidget *>(obs_frontend_get_main_window()),
+				 T3("MultiChat: chat travado", "MultiChat: chat locked", "MultiChat: chat bloqueado"),
+				 QString::fromUtf8(T3(
+					 "Pronto! O chat está travado: os cliques passam direto para o jogo, então você não aperta nele sem querer.\n\n"
+					 "Para mover ou mudar o tamanho de novo, destrave na aba \"Um monitor\" do MultiChat ou em:\n"
+					 "Ferramentas > \"%1\"\n\n"
+					 "Dica: em Configurações > Atalhos (procure \"MultiChat\") você escolhe uma tecla para travar e destravar sem sair do jogo.",
+					 "Done! The chat is locked: clicks go straight to the game, so you won't click it by accident.\n\n"
+					 "To move or resize it again, unlock it in the \"One monitor\" tab in MultiChat or in:\n"
+					 "Tools > \"%1\"\n\n"
+					 "Tip: in Settings > Hotkeys (search \"MultiChat\") you can pick a key to lock and unlock without leaving the game.",
+					 "¡Listo! El chat está bloqueado: los clics pasan directo al juego, así que no lo tocas sin querer.\n\n"
+					 "Para moverlo o cambiar el tamaño otra vez, desbloquéalo en la pestaña \"Un monitor\" de MultiChat o en:\n"
+					 "Herramientas > \"%1\"\n\n"
+					 "Consejo: en Ajustes > Atajos (busca \"MultiChat\") eliges una tecla para bloquear y desbloquear sin salir del juego."))
+					 .arg(QString::fromUtf8(TX_MENU_LOCK)));
 }
 
 static void floatLock(bool on)
@@ -1009,14 +1057,14 @@ bool obs_module_load(void)
 	});
 
 	// Ferramentas → MultiChat: chat por cima do jogo (para quem tem um monitor só)
-	floatAction = static_cast<QAction *>(obs_frontend_add_tools_menu_qaction("MultiChat: chat por cima do jogo (um monitor)"));
+	floatAction = static_cast<QAction *>(obs_frontend_add_tools_menu_qaction(TX_MENU_FLOAT));
 	floatAction->setCheckable(true);
 	QObject::connect(floatAction, &QAction::triggered, [](bool on) { setFloat(on); });
-	lockAction = static_cast<QAction *>(obs_frontend_add_tools_menu_qaction("MultiChat: travar o chat por cima"));
+	lockAction = static_cast<QAction *>(obs_frontend_add_tools_menu_qaction(TX_MENU_LOCK));
 	lockAction->setCheckable(true);
 	QObject::connect(lockAction, &QAction::triggered, [] { toggleLock(); });
-	hkFloat = obs_hotkey_register_frontend("multichat.flutuante", "MultiChat: mostrar/esconder o chat por cima do jogo", hkFloatCb, nullptr);
-	hkLock = obs_hotkey_register_frontend("multichat.travar", "MultiChat: travar/destravar o chat por cima do jogo", hkLockCb, nullptr);
+	hkFloat = obs_hotkey_register_frontend("multichat.flutuante", T3("MultiChat: mostrar/esconder o chat por cima do jogo", "MultiChat: show/hide the chat over the game", "MultiChat: mostrar/ocultar el chat sobre el juego"), hkFloatCb, nullptr);
+	hkLock = obs_hotkey_register_frontend("multichat.travar", T3("MultiChat: travar/destravar o chat por cima do jogo", "MultiChat: lock/unlock the chat over the game", "MultiChat: bloquear/desbloquear el chat sobre el juego"), hkLockCb, nullptr);
 	obs_frontend_add_save_callback(onSave, nullptr);
 
 	startServer();

@@ -4,6 +4,19 @@ Cada versão nova do MultiChat para OBS. Para atualizar, use o botão **Atualiza
 
 ---
 
+## 1.0.7 · 26/12/2026
+
+**Português**
+- A janela "Um monitor" agora fala o idioma do seu OBS: português, espanhol ou inglês (barra, explicações, menu Ferramentas e atalhos).
+
+**English**
+- The "One monitor" window now follows your OBS language: Portuguese, Spanish or English (bar, explanations, Tools menu and hotkeys).
+
+**Español**
+- La ventana "Un monitor" ahora sigue el idioma de tu OBS: portugués, español o inglés (barra, explicaciones, menú Herramientas y atajos).
+
+---
+
 ## 1.0.6 · 26/12/2026
 
 **Português**
