@@ -14,6 +14,7 @@
 #include <QTcpSocket>
 #include <QUrl>
 #include <QUrlQuery>
+#include <QRegularExpression>
 #include <QDesktopServices>
 #include <QDockWidget>
 #include <QMainWindow>
@@ -59,6 +60,16 @@ static QWidget *boxChat = nullptr, *boxConfig = nullptr;
 // Só aceita pedidos do próprio PC (127.0.0.1) e com a senha que o plugin passa só para a doca.
 static QTcpServer *server = nullptr;
 static QString token;
+static std::string siteUrl, pluginJs;
+// segurança: a chave do plugin só vai para páginas do próprio site (se a doca abrir outro site, ele não recebe)
+static std::string onlySite(const std::string &js)
+{
+	if (js.empty())
+		return js;
+	QUrl s(QString::fromStdString(siteUrl));
+	std::string origin = s.adjusted(QUrl::RemovePath | QUrl::RemoveQuery | QUrl::RemoveFragment).toString().toStdString();
+	return "if(location.origin===\"" + origin + "\"){" + js + "}";
+}
 
 static const char *nameFor(const QString &kind)
 {
@@ -275,6 +286,25 @@ static void floatAlpha(double a);
 static QByteArray floatState();
 static void floatLink(const QString &link);
 
+// segurança: o instalador só pode vir deste endereço exato do GitHub do plugin (nada de "../" ou outro repositório)
+static bool updateLinkOk(const QString &link)
+{
+	if (link.contains("..") || link.contains('%') || link.contains('\\'))
+		return false;
+	QUrl u(link, QUrl::StrictMode);
+	static const QRegularExpression path(
+		"^/Batista0333/multichat-obs-plugin/releases/(latest/download|download/v[0-9]+(\\.[0-9]+){1,3})/MultiChat-Instalador\\.exe$");
+	return u.isValid() && u.scheme() == "https" && u.host() == "github.com" && u.port() == -1 && u.userInfo().isEmpty() &&
+	       !u.hasQuery() && !u.hasFragment() && path.match(u.path()).hasMatch();
+}
+// segurança: fontes e a janela "um monitor" só abrem páginas do próprio site do MultiChat
+static bool fromSite(const QString &link)
+{
+	QUrl u(link), s(QString::fromStdString(siteUrl));
+	return u.isValid() && s.isValid() && (u.scheme() == "https" || u.scheme() == "http") && u.scheme() == s.scheme() &&
+	       u.host() == s.host() && u.port() == s.port() && u.userInfo().isEmpty();
+}
+
 static void startServer()
 {
 	server = new QTcpServer();
@@ -309,12 +339,11 @@ static void startServer()
 				}
 				// atualizar: só aceita o instalador do GitHub do plugin; sem url só responde o estado
 				if (url.path() == "/update") {
-					if (link.startsWith("https://github.com/Batista0333/multichat-obs-plugin/"))
+					if (updateLinkOk(link))
 						startUpdate(link);
 					return reply(sock, 200, QByteArray("{\"result\":\"") + updNames[updCode.load()] + "\"}");
 				}
-				if (url.path() == "/place" && (kind == "overlay" || kind == "contador") &&
-				    link.startsWith("http")) {
+				if (url.path() == "/place" && (kind == "overlay" || kind == "contador") && fromSite(link)) {
 					QString r = placeSource(kind, link, q);
 					return reply(sock, 200, "{\"result\":\"" + r.toUtf8() + "\"}");
 				}
@@ -356,7 +385,6 @@ static void startServer()
 #ifndef WDA_EXCLUDEFROMCAPTURE
 #define WDA_EXCLUDEFROMCAPTURE 0x00000011
 #endif
-static std::string siteUrl, pluginJs;
 // textos no idioma do OBS: português, espanhol; o resto em inglês
 static const char *T3(const char *pt, const char *en, const char *es)
 {
@@ -822,8 +850,7 @@ static void floatAlpha(double a)
 // a página de configurar manda o link do chat (com os canais); o navegador da janela não enxerga o da doca
 static void floatLink(const QString &link)
 {
-	QUrl u(link);
-	if (!u.isValid() || (u.scheme() != "https" && u.scheme() != "http"))
+	if (!fromSite(link))
 		return;
 	config_t *cfg = obs_frontend_get_user_config();
 	if (!cfg)
@@ -960,6 +987,7 @@ static void loadBrowsers()
 		// [MultiChat] Teste=true: modo de teste (quem desenvolve pode usar o canal de outra pessoa)
 		bool teste = cfg && config_get_bool(cfg, "MultiChat", "Teste");
 		std::string js = "window.MC_PLUGIN={port:" + std::to_string(server->serverPort()) + ",t:\"" + token.toStdString() + "\",v:\"" + PLUGIN_VERSION + "\",up:1" + (teste ? ",teste:true" : "") + "};window.dispatchEvent(new Event(\"mc-plugin\"));";
+		js = onlySite(js);
 		configWeb->setStartupScript(js);
 		configWeb->setURL(site + "?plugin=1");
 		chatWeb->setStartupScript(js); // a doca do chat também abre links no navegador padrão
@@ -974,6 +1002,7 @@ static void loadBrowsers()
 					   (cfg && config_get_bool(cfg, "MultiChat", "Teste") ? ",teste:true" : "") +
 					   "};window.dispatchEvent(new Event(\"mc-plugin\"));"
 				 : "";
+	js = onlySite(js);
 	pluginJs = js;
 	if (cfg && config_get_bool(cfg, "MultiChat", "FloatOn"))
 		setFloat(true); // estava aberta quando o OBS fechou

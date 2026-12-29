@@ -4,6 +4,25 @@ Cada versão nova do MultiChat para OBS. Para atualizar, use o botão **Atualiza
 
 ---
 
+## 1.0.8 · 29/12/2026
+
+**Português**
+- Mais segurança: a atualização automática só aceita o instalador oficial do GitHub do MultiChat, endereço por endereço.
+- O plugin só conversa com as páginas do site do MultiChat. Se outra página abrir dentro do OBS, ela não consegue mexer no plugin.
+- As fontes do MultiChat e a janela "Um monitor" só abrem páginas do site do MultiChat.
+
+**English**
+- Safer: automatic updates only accept the official installer from MultiChat's GitHub, exact address only.
+- The plugin only talks to MultiChat's own pages. If another page opens inside OBS, it can't control the plugin.
+- MultiChat sources and the "One monitor" window only open MultiChat pages.
+
+**Español**
+- Más seguro: la actualización automática solo acepta el instalador oficial del GitHub de MultiChat, dirección exacta.
+- El plugin solo habla con las páginas del sitio de MultiChat. Si otra página se abre dentro de OBS, no puede controlar el plugin.
+- Las fuentes de MultiChat y la ventana "Un monitor" solo abren páginas de MultiChat.
+
+---
+
 ## 1.0.7 · 26/12/2026
 
 **Português**
